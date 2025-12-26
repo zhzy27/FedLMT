@@ -104,7 +104,7 @@ torch.backends.cudnn.benchmark = False
 
 ray.init(num_gpus=len(args['devices']),
          ignore_reinit_error=True,
-         # local_mode=True, # run sequentially, used for debug
+         local_mode=True, # run sequentially, used for debug
          )
 
 
