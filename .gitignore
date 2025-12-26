@@ -1,0 +1,4 @@
+/datasets/data/cifar10
+results/log_file
+*.pyc
+.vscode/launch.json
