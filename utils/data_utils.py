@@ -64,7 +64,7 @@ def read_clients_label(dataset_name, cfg):
         label_split: the type of label that each clients has for the training set
         label_num: the number of each type of label in the training set that each clients has
     """
-    partition_mode = cfg['control_name'].split('_')[3]
+    partition_mode = cfg['control_name'].split('_')[3] # 看数据集属于什么格式，是独立同分布还非独立同分布，非独的话是哪一种划分方式
     if partition_mode == 'iid':
         dir_path = './datasets/data/' + dataset_name + '/noniid0' + '/config.json'
     elif 'noniid1' in partition_mode:
@@ -79,7 +79,7 @@ def read_clients_label(dataset_name, cfg):
     if os.path.exists(dir_path):
         with open(dir_path, 'r') as f:
             config = ujson.load(f)
-        clients_labels = config['clients_label']['train']
+        clients_labels = config['clients_label']['train'] # 每个客户端不一定能分得到全部的类别
         label_split = [list(map(int, list(clients_labels[i].keys()))) for i in range(len(clients_labels))]
         label_num = [list(clients_labels[i].values()) for i in range(len(clients_labels))]
         return label_split, label_num

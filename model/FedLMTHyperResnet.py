@@ -21,7 +21,7 @@ class MetaBasicBlock(nn.Module):
         self.stride = stride
 
         # self.conv1 = DecomBlock(inplanes, planes, n_basis, stride=stride, bias=False)
-        self.conv1 = FactorizedConv(inplanes, planes, n_basis, stride=stride, bias=False)
+        self.conv1 = FactorizedConv(inplanes, planes, n_basis, stride=stride, bias=False) # 分解卷积
         self.bn1 = nn.BatchNorm2d(planes, momentum=0.0, track_running_stats=track)
         self.relu = nn.ReLU(inplace=True)
         # self.conv2 = DecomBlock(planes, planes, n_basis, stride=1, bias=False)
@@ -30,7 +30,7 @@ class MetaBasicBlock(nn.Module):
         self.downsample = downsample
 
         self.dropout = nn.Dropout(p=dropout_rate)
-        if cfg['scale']:
+        if cfg['scale']: # 为了保证小模型的大模型对齐，可能需要对小模型地输出进行放大
             self.scaler = Scaler(rate)  # rate=1���S�RI�p
         else:
             self.scaler = nn.Identity()
@@ -63,17 +63,17 @@ class MetaBasicBlock(nn.Module):
         calculate the smallest singular value of a residual block
         """
 
-        temp_VT = self.conv1.conv[0].weight.data.clone().permute(1, 3, 2, 0)
-        a, b, c, d = temp_VT.shape
+        temp_VT = self.conv1.conv[0].weight.data.clone().permute(1, 3, 2, 0) # 原始维度：(Out, In, H, W) -》  (In, W, H, Out)
+        a, b, c, d = temp_VT.shape # (In, W, H, Out)
         dim1, dim2 = a * b, c * d
-        V1 = torch.reshape(temp_VT, (dim1, dim2))
+        V1 = torch.reshape(temp_VT, (dim1, dim2)) # 展平为2维矩阵
 
-        temp_UT = self.conv1.conv[1].weight.data.clone().permute(0, 2, 1, 3)
+        temp_UT = self.conv1.conv[1].weight.data.clone().permute(0, 2, 1, 3) # 同上处理
         a, b, c, d = temp_UT.shape
         dim1, dim2 = a * b, c * d
         U1 = torch.reshape(temp_UT, (dim1, dim2))
 
-        S1 = torch.linalg.svdvals(V1)
+        S1 = torch.linalg.svdvals(V1) # 计算奇异值
         S2 = torch.linalg.svdvals(U1)
 
         temp_VT = self.conv2.conv[0].weight.data.clone().permute(1, 3, 2, 0)
@@ -232,7 +232,7 @@ class PFLResnet(nn.Module):
         return x
 
 
-class HyperResNet(nn.Module):
+class HyperResNet(nn.Module): # resnet-18 可分为4个阶段，每个阶段有两个残差块 每个残差块包括两个3x3的卷积
 
     def __init__(self, data_shape, hidden_size, block, num_blocks, ratio_LR, decom_rule, num_classes=10,
                  rate=1, track=None, cfg=None, dropout_rate=0, ):
@@ -249,44 +249,44 @@ class HyperResNet(nn.Module):
         """
         self.cfg = cfg
         self.dataset_name = cfg['dataset_name']
-        self.decom_rule = decom_rule
+        self.decom_rule = decom_rule # [0,0] 表示从第零个阶段的第零个残差块开始分解
 
-        self.inplanes = hidden_size[0]
-        self.hidden_size = hidden_size
-        self.num_blocks = num_blocks
-        self.dropout_rate = dropout_rate
-        self.feature_num = hidden_size[-1]
-        self.class_num = num_classes
-        self.ratio_LR = ratio_LR
+        self.inplanes = hidden_size[0] # 动态记录当前卷积输出通道，初始化为64
+        self.hidden_size = hidden_size # 四个阶段的输出通道数量
+        self.num_blocks = num_blocks    # 每个resnet阶段的残差块数量
+        self.dropout_rate = dropout_rate # 随机失活率 这里为0
+        self.feature_num = hidden_size[-1] # 最终层的输入 ？？？
+        self.class_num = num_classes        # 10
+        self.ratio_LR = ratio_LR            # 分解率
 
         self.head = nn.Sequential(
             nn.Conv2d(data_shape[0], self.inplanes, kernel_size=3, stride=1, padding=1, bias=False),
             nn.BatchNorm2d(64, momentum=None, track_running_stats=None),
-        )
-        self.relu = nn.ReLU(inplace=True)
+        ) # 卷积层，输出对应上初始输出通道，这个应该初始层
+        self.relu = nn.ReLU(inplace=True) # 一种内存优化手段
 
         # initialization the hybrid model
         strides = [1, 2, 2, 2]
         all_layers, common_layers, personalized_layers = [], [], []
         common_layers.append(self.head)
         for block_idx in range(4):
-            if block_idx < self.decom_rule[0]:
+            if block_idx < self.decom_rule[0]: # 看该阶段（块）是否需要分解
                 layer = self._make_larger_layer(block=block, planes=hidden_size[block_idx],
                                                 blocks=num_blocks[block_idx],
                                                 stride=strides[block_idx], rate=rate, track=track)
                 all_layers.append(layer)
                 common_layers.append(layer)
-            elif block_idx == self.decom_rule[0]:
-                config = round(hidden_size[block_idx] * self.ratio_LR)  # rank
+            elif block_idx == self.decom_rule[0]: # 这个就是混合阶段（可能会第一块分解，第二块不分解，所以单独处理）
+                config = round(hidden_size[block_idx] * self.ratio_LR)  # rank 第一块输出为64 ， 64*0.2=13
                 layer = self._make_hybrid_layer(large_block=block, meta_block=MetaBasicBlock,
                                                 planes=hidden_size[block_idx],
                                                 blocks=num_blocks[block_idx], stride=strides[block_idx],
                                                 start_decom_idx=self.decom_rule[1], config=config,
                                                 rate=rate, track=track, )
                 all_layers.append(layer)
-                for layer_idx in range(self.decom_rule[1]):
+                for layer_idx in range(self.decom_rule[1]): # 未分解的层视为公共层
                     common_layers.append(layer[layer_idx])
-                for layer_idx in range(self.decom_rule[1], self.num_blocks[block_idx]):
+                for layer_idx in range(self.decom_rule[1], self.num_blocks[block_idx]): # 分解的层视为个性化层
                     personalized_layers.append(layer[layer_idx])
 
             elif block_idx > self.decom_rule[0]:
@@ -297,13 +297,13 @@ class HyperResNet(nn.Module):
                 all_layers.append(layer)
                 personalized_layers.append(layer)
 
-        self.avgpool = nn.AdaptiveAvgPool2d((1, 1))
-        self.tail = nn.Linear(self.feature_num, num_classes)
-        personalized_layers.append(self.tail)
+        self.avgpool = nn.AdaptiveAvgPool2d((1, 1)) # 池化层，这里的全局池化替代了展平操作，即每个通道只取一个
+        self.tail = nn.Linear(self.feature_num, num_classes) # 全连接层输出
+        personalized_layers.append(self.tail) # 这个也算个性化层，但是未进行分解
 
-        self.body = nn.Sequential(*all_layers)
+        self.body = nn.Sequential(*all_layers) # 将列表变为网络层
         self.common = nn.Sequential(*common_layers)
-        self.personalized = nn.Sequential(*personalized_layers)
+        self.personalized = nn.Sequential(*personalized_layers) # 共六层，第一个阶段被拆为了两个层，后面三个阶段未拆，线性层不分解
 
         # initialization for the hybrid model parameters
         for m in self.modules():
@@ -341,28 +341,28 @@ class HyperResNet(nn.Module):
         """
         cfg = self.cfg
         downsample = None
-        block = meta_block if start_decom_idx == 0 else large_block
+        block = meta_block if start_decom_idx == 0 else large_block # 看第一块是否为要分解的块
 
-        if stride != 1 or self.inplanes != planes * block.expansion:
+        if stride != 1 or self.inplanes != planes * block.expansion:  # 残差对齐，按stride下采样保证大小相同，用1x1卷积对齐通道数，这里暂时还没用上
             downsample = nn.Sequential(
                 nn.Conv2d(self.inplanes, planes * block.expansion, kernel_size=1, stride=stride, bias=False),
                 nn.BatchNorm2d(planes * block.expansion, momentum=0.0, track_running_stats=track)
             )
         layers = []
         if start_decom_idx == 0:
-            block = meta_block
+            block = meta_block # 这又写重叠了,其中meta_block是分解后的残差块（即两层卷积的分解）
             layers.append(
                 block(self.inplanes, planes, stride, downsample=downsample, dropout_rate=self.dropout_rate, rate=rate,
-                      n_basis=config, track=track, cfg=cfg))
+                      n_basis=config, track=track, cfg=cfg)) # 这里面要不是分解地两层卷积层，要不是未分解地
         else:
             block = large_block
             layers.append(
                 block(self.inplanes, planes, stride, downsample=downsample, dropout_rate=self.dropout_rate, rate=rate,
                       track=track, cfg=cfg))
-        self.inplanes = planes * block.expansion
+        self.inplanes = planes * block.expansion # 保证维度一致
 
-        for idx in range(1, blocks):
-            block = large_block if idx < start_decom_idx else meta_block
+        for idx in range(1, blocks): # 就剩下一个块，有必要写循环吗
+            block = large_block if idx < start_decom_idx else meta_block # 和下面代码功能重复
             if idx < start_decom_idx:
                 block = large_block
                 layers.append(
@@ -462,7 +462,7 @@ class HyperResNet(nn.Module):
         return loss
 
 
-    def cal_smallest_svdvals(self):
+    def cal_smallest_svdvals(self): # 计算奇异值最小值，论证论文中的理论部分，分解后的奇异值有下界
         """
         calculate the smallest singular value of each residual block.
         For example, if the model is resnet18, then there are 8 residual blocks.

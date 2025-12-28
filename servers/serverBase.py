@@ -10,10 +10,10 @@ from warmup_scheduler import GradualWarmupScheduler
 
 class ServerBase(object):
     def __init__(self, cfg, global_model, logger):
-        self.PROCESS_NUM = cfg['PROCESS_NUM']
+        self.PROCESS_NUM = cfg['PROCESS_NUM']  # 每次同时处理多少客户端（进程），也就是并行度
 
         self.mylogger = logger
-        self.user_idx = None
+        self.user_idx = None # 每一轮选择的客户端id存放在此
         self.cfg = cfg
         self.current_round = 0
         self.dataset_name = cfg['dataset_name']
@@ -24,11 +24,11 @@ class ServerBase(object):
         self.clients_model_type = cfg['model_name']
         self.communication_round = cfg['g_rounds']
         self.evaluate_gap = cfg['evaluate_gap'] # test frequency
-        self.global_model = global_model.cpu()
+        self.global_model = global_model.cpu() # 模型搬到cpu
         self.clients_obj = None
         self.optimizer = None
         self.scheduler = None
-        self.label_split, _ = read_clients_label(self.dataset_name, cfg)
+        self.label_split, _ = read_clients_label(self.dataset_name, cfg) # 这里返回的是每个客户端的标签，和该标签对应样本的数量
         self.clients_train_loss = []
         self.clients_test_loss = []
         self.clients_test_acc = []
@@ -114,7 +114,7 @@ class ServerBase(object):
             filename = path + "curT=" + str(current_round) + "_" + self.cfg['save_file_name'] + ".pth"
         torch.save(the_model.state_dict(), filename)
 
-    def log(self, round, cost_time, train_evaluation, test_evaluation, svd_vals=None):
+    def log(self, round, cost_time, train_evaluation, test_evaluation, svd_vals=None): #记录基本信息
         """
         :param train_evaluation: a list, containing dictionaries (train loss and train accuracy) of each clients
         :param test_evaluation:  a list, containing dictionaries (test loss and test accuracy) of each clients
@@ -122,9 +122,9 @@ class ServerBase(object):
         """
         train_info = [list(info.values()) for info in train_evaluation]
         test_info = [list(info.values()) for info in test_evaluation]
-        train_loss, train_acc,  = np.mean(train_info, axis=0)
+        train_loss, train_acc,  = np.mean(train_info, axis=0) # 统计
         test_loss, test_acc = np.mean(test_info, axis=0)
-        self.clients_train_loss.append(train_loss)
+        self.clients_train_loss.append(train_loss) # 记录数据
         self.clients_test_loss.append(test_loss)
         self.clients_train_acc.append(train_acc)
         self.clients_test_acc.append(test_acc)
@@ -280,8 +280,8 @@ class ServerBase(object):
         elif self.cfg['scheduler_name'] == 'ExposnentialLR':
             scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.99)
         elif self.cfg['scheduler_name'] == 'CosineAnnealingLR':
-            scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=self.cfg['g_rounds'],
-                                                             eta_min=self.cfg['min_lr'])
+            scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=self.cfg['g_rounds'],   
+                                                             eta_min=self.cfg['min_lr'])        # 学习率按余弦衰减
         elif self.cfg['scheduler_name'] == 'ReduceLROnPlateau':
             scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=self.cfg['factor'],
                                                              patience=self.cfg['patience'], verbose=True,

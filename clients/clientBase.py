@@ -28,7 +28,7 @@ class ClientBase(object):
         self.current_round = 0
         self.model = None
         self.dataset_transforms = None
-        self.generate_transforms()
+        self.generate_transforms() # 随机裁剪+翻转
 
         self.model_params = None
         self.train_set = None
@@ -71,7 +71,7 @@ class ClientBase(object):
             self.dataset_transforms = transforms.Compose([
                 transforms.RandomCrop(32, padding=4),
                 transforms.RandomHorizontalFlip(),
-            ])
+            ]) # 标准数据增强，随机剪裁和水平翻转
         elif 'svhn' in self.dataset_name:
             self.dataset_transforms = transforms.Compose([
                 transforms.RandomCrop(32, padding=2),
@@ -105,7 +105,7 @@ class ClientBase(object):
             train_data = MyDataset(train_data, self.dataset_transforms)
             return len(train_data), DataLoader(dataset=train_data, shuffle=self.cfg['shuffle']['train'],
                             batch_size=self.batch_size, pin_memory=True,
-                            num_workers=self.cfg['num_workers'])
+                            num_workers=self.cfg['num_workers']) # 指定数据增强是否在主进程中进行
 
     def load_test_data(self, client_id):
         test_data = read_client_data(self.dataset_name, client_id, self.cfg, is_train=False)

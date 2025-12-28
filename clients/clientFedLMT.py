@@ -17,8 +17,8 @@ class clientFedLMT(ClientBase):
         self.model_name = cfg['model_name']
         self.model = None
         self.current_round = 0
-        self.warmup = cfg['warmup']
-        self.warmupT = cfg['warmupT']
+        self.warmup = cfg['warmup'] # 学习率预热
+        self.warmupT = cfg['warmupT'] # 预热轮数
         self.cur_warmup_stage = 0
         self.decom_rule = cfg['decom_rule']
 
@@ -75,7 +75,7 @@ class clientFedLMT(ClientBase):
                     _, predicts = torch.max(outputs, 1)
                     correct += (predicts == labels.unsqueeze(0)).sum().item()
                 else:
-                    error += F.cross_entropy(outputs, labels).item() * len(labels)
+                    error += F.cross_entropy(outputs, labels).item() * len(labels) # 这里计算总损失，ce损失默认除以批次大小
                     _, predicts = torch.max(outputs, 1)
                     correct += (predicts == labels).sum().item()
 
@@ -110,12 +110,12 @@ class clientFedLMT(ClientBase):
         self.model = generate_model(self.cfg['model_name'], self.cfg['dataset_name'], cfg=self.cfg, LR_ratio=self.ratio_LR)
 
         self.model.common.load_state_dict(receive_params[0])
-        self.model.personalized.load_state_dict(receive_params[1])
+        self.model.personalized.load_state_dict(receive_params[1]) # 加载模型参数
 
 
     def local_train(self, m):
 
-        self.train_size, self.train_loader = self.load_train_data(self.client_id)
+        self.train_size, self.train_loader = self.load_train_data(self.client_id) # 加载数据
 
         self.model.train(True)
         self.optimizer = self.make_optimizer(self.model, self.lr)
@@ -150,7 +150,7 @@ class clientFedLMT(ClientBase):
 
         end_time = time.time()
 
-        svd_vals = self.model.cal_smallest_svdvals()
+        svd_vals = self.model.cal_smallest_svdvals() # 8个奇异值，对应8个残差块
 
 
         resutls = {

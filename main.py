@@ -13,6 +13,9 @@ from utils.data_utils import read_experiment_setting
 from utils.model_utils import generate_model
 from utils.functions import *
 from utils.logger import *
+import torch
+import torch.backends.cudnn as cudnn
+
 
 def parse_args(cfg):
     parser = argparse.ArgumentParser(description='cfg')
@@ -91,24 +94,23 @@ def parse_args(cfg):
 # print(os.getcwd())
 with open(os.getcwd()+'/config.yml', 'r') as f:
     cfg = yaml.load(f, Loader=yaml.FullLoader)
-args, cfg = parse_args(cfg)
+args, cfg = parse_args(cfg)               # 添入参数，cfg相比args多了一些未填的默认参数
 os.environ['CUDA_VISIBLE_DEVICES'] = ','.join(map(str, args['devices']))
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-os.environ['CUDA_LAUNCH_BLOCKING'] = '1'
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3' # 屏蔽一些警告
+os.environ['CUDA_LAUNCH_BLOCKING'] = '1' # 调试时设置为1，其他模式为0，能加快运行速度
 
-import torch
-import torch.backends.cudnn as cudnn
 
-torch.backends.cudnn.deterministic = True
-torch.backends.cudnn.benchmark = False
 
-ray.init(num_gpus=len(args['devices']),
-         ignore_reinit_error=True,
+torch.backends.cudnn.deterministic = True   # 强制cuda使用可复现计算算法
+torch.backends.cudnn.benchmark = False      # 同样保证可复现
+
+ray.init(num_gpus=len(args['devices']), # GPU数量
+         ignore_reinit_error=True, # 忽略一些警告
          local_mode=True, # run sequentially, used for debug
          )
 
 
-
+# 设置所有随机种子
 def set_seed(seed):
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
@@ -121,7 +123,7 @@ def select_algorithm(algo_name, global_model, mylogger):
     if algo_name == 'FedAvg':
         return FedAvg(cfg, global_model, mylogger)
     elif algo_name == 'FedLMT':
-        return FedLMT(cfg, global_model, mylogger)
+        return FedLMT(cfg, global_model, mylogger) 
     elif algo_name == 'pFedLMT':
         return pFedLMT(cfg, global_model, mylogger)
     else:
@@ -147,9 +149,9 @@ def main():
         os.makedirs(log_path)
 
     if args['devices'] is not None:
-        os.environ['CUDA_VISIBLE_DEVICES'] = ','.join([str(i) for i in args['devices']])
+        os.environ['CUDA_VISIBLE_DEVICES'] = ','.join([str(i) for i in args['devices']]) # 设置可用cuda  与上文代码功能重复可删除 os.environ['CUDA_VISIBLE_DEVICES'] = ','.join(map(str, args['devices'])) 
 
-    seeds = list(range(cfg['seed'], cfg['seed'] + cfg['num_experiments']))
+    seeds = list(range(cfg['seed'], cfg['seed'] + cfg['num_experiments'])) # 设置种子，这里只有一个
     for i, seed in enumerate(seeds):
         start_time = time.time()
         filename = f"{cfg['dataset_name']}_{cfg['algo_name']}_large={cfg['model_name']}_LRratio={cfg['ratio_LR']}_" + \
@@ -161,7 +163,7 @@ def main():
                                                level=logging.INFO)
         mylogger.info(' '.join(f' \'{k}\': {v}, ' for k, v in cfg.items()))
 
-        model_tag_list = [str(seeds[i]), cfg['dataset_name'], cfg['subset'], cfg['model_name'], cfg['control_name']]
+        model_tag_list = [str(seeds[i]), cfg['dataset_name'], cfg['subset'], cfg['model_name'], cfg['control_name']] # ['31', 'cifar10', 'label', 'resnet18', '1_100_0.1_noniid2-0.5_fix_a1-b1-c1_bn_0_0']
         cfg['model_tag'] = '_'.join([x for x in model_tag_list if x])
         print('Experiment: {}'.format(cfg['model_tag']))
         print('Seed: {}'.format(seed))

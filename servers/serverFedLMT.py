@@ -18,21 +18,21 @@ class FedLMT(ServerBase):
     def __init__(self, cfg, larger_model, logger,):
         super(FedLMT, self).__init__(cfg, larger_model, logger,)
         self.cfg = cfg
-        self.ratio_LR = self.make_LR_ratio(current_round=0,)
-        self.decom_rule = cfg['decom_rule']
+        self.ratio_LR = self.make_LR_ratio(current_round=0,) # 设置低秩率
+        self.decom_rule = cfg['decom_rule'] # 这里存储的即为[0,0]从那一层开始分解
         self.model_rate = np.ones(self.num_clients)
         self.clients_params_idx = None # stores location information for all client-side local small models
-        self.clients_obj = [clientFedLMT.remote(cfg) for _ in range(self.PROCESS_NUM)]
+        self.clients_obj = [clientFedLMT.remote(cfg) for _ in range(self.PROCESS_NUM)] # 这里创建了PROCESS_NUM个客户端进程，每个进程实例化一个对象
         # self.label_split = dataset_ref['label_type'] # record the types of labels that each client has
 
         self.current_round = 0
         self.global_model = larger_model.cpu()
-        self.optimizer = self.make_optimizer(self.global_model, self.lr)
-        self.scheduler = self.make_scheduler(self.optimizer)
+        self.optimizer = self.make_optimizer(self.global_model, self.lr) # 联邦图像分类通常采用sgd+momentum选项，而非adam
+        self.scheduler = self.make_scheduler(self.optimizer)      # 学习率衰减方式，图像分类常用余弦下降
 
         self.clients_personalized_params = [
             copy.deepcopy(self.global_model.personalized.state_dict())
-            for _ in range(self.num_clients)]
+            for _ in range(self.num_clients)] # 将初始参数赋值给所有客户端
 
         self.client_trained_indexes = None
         self.clients_test_loss1 = []
@@ -60,11 +60,11 @@ class FedLMT(ServerBase):
 
         if seleceted_all:
             results = []
-            for m in range(0, self.num_clients, self.PROCESS_NUM):
+            for m in range(0, self.num_clients, self.PROCESS_NUM): # m = 0, 10, 20, ... 这里好像测试的全部模型，而非选中模型
                 processes = []
-                for k in range(m, min(m + self.PROCESS_NUM, self.num_clients)):
-                    model_id = ray.put([self.global_model.common.state_dict(), self.clients_personalized_params[k]])
-                    processes.append(self.clients_obj[k % self.PROCESS_NUM].test_personalized_model.remote(self.ratio_LR[k], k, [model_id]))
+                for k in range(m, min(m + self.PROCESS_NUM, self.num_clients)): # k = m, m+1, m+2, m+3 ...
+                    model_id = ray.put([self.global_model.common.state_dict(), self.clients_personalized_params[k]]) # 存模型参数，方便别的进程拷贝
+                    processes.append(self.clients_obj[k % self.PROCESS_NUM].test_personalized_model.remote(self.ratio_LR[k], k, [model_id])) # clients_obj实际上是PROCESS_NUM个进程而非客户端
                 # results store test set loss and accuracy for each clients
                 results.extend(ray.get(processes))
             return results
@@ -128,12 +128,12 @@ class FedLMT(ServerBase):
     def train(self):
         for i in range(self.communication_round):
             t0 = time.time()
-            self.user_idx = self.select_client()
-            self.ratio_LR = self.make_LR_ratio(current_round=i, )
+            self.user_idx = self.select_client() 
+            self.ratio_LR = self.make_LR_ratio(current_round=i, ) # 实际上传入的轮数根本没用上，且实际这一步在初始化已经做过，在LMT多余，在HM中可能需要不同
 
 
             if i % self.evaluate_gap == 0:
-                test_evaluation = self.personalized_test_model()
+                test_evaluation = self.personalized_test_model() # 测试所有（100个）客户端的
 
             # svd_vals = self.cal_clients_svdvals()
 
@@ -143,22 +143,22 @@ class FedLMT(ServerBase):
             #     self.save_model(self.global_model, path="./results/temp_model_file/", current_round=i)
 
             total_receive_packets, svd_vals = [], []
-            K = min(self.num_active_clients, self.PROCESS_NUM)
-            for m in range(0, self.num_active_clients, K):
-                M = min(m + self.PROCESS_NUM, self.num_active_clients)
-                self.broadcast(lr, self.user_idx[m: M], current_round=i,)
-                train_evaluation = ray.get([self.clients_obj[k].local_train.remote(k,) for k in range((M-m))])
-                receive_packets = ray.get([self.clients_obj[k].upload_stage.remote() for k in range((M-m))])
-                total_receive_packets.extend(receive_packets)
+            K = min(self.num_active_clients, self.PROCESS_NUM) # 防止步长K超过客户端数量
+            for m in range(0, self.num_active_clients, K):  # 每次启动K个客户端
+                M = min(m + self.PROCESS_NUM, self.num_active_clients) # 当客户端个数不能整除时，保证不越界最后一个客户端
+                self.broadcast(lr, self.user_idx[m: M], current_round=i,) # 将全局参数广播加载到选中客户端
+                train_evaluation = ray.get([self.clients_obj[k].local_train.remote(k,) for k in range((M-m))]) # 阻塞等待本地计算，返回损失，准确率和奇异值
+                receive_packets = ray.get([self.clients_obj[k].upload_stage.remote() for k in range((M-m))]) # 取出模型参数和训练样本数量
+                total_receive_packets.extend(receive_packets) # 将该批次加入总批次中
                 for eva in train_evaluation:
-                    svd_vals.append(eva['svd_vals'])
-                    del eva['svd_vals']
+                    svd_vals.append(eva['svd_vals']) # 将奇异值取出来加入到总的中
+                    del eva['svd_vals'] # 删除奇异值
 
-            self.step(total_receive_packets, self.user_idx)
-            self.scheduler.step()
+            self.step(total_receive_packets, self.user_idx) # 聚合并更新参数
+            self.scheduler.step() # 更新学习率
             t1 = time.time()
 
-            self.log(i, t1-t0, train_evaluation, test_evaluation, svd_vals)
+            self.log(i, t1-t0, train_evaluation, test_evaluation, svd_vals) #记录这一轮联邦信息
 
         self.save_results()
         self.save_model(self.global_model)
@@ -171,11 +171,11 @@ class FedLMT(ServerBase):
         :param user_idx: the index of clients participating in the current round
         :return:
         """
-        clients_weights = np.array([i[0] for i in receive_packets])
-        clients_weights = clients_weights / clients_weights.sum()
+        clients_weights = np.array([i[0] for i in receive_packets]) # 取出每个客户端的的训练样本数
+        clients_weights = clients_weights / clients_weights.sum() # 计算每个客户端的权重
 
-        clients_large_params = [i[1] for i in receive_packets]
-        self.aggregation(clients_weights, clients_large_params, user_idx)
+        clients_large_params = [i[1] for i in receive_packets] # 取出参数
+        self.aggregation(clients_weights, clients_large_params, user_idx) # 聚合参数
         self.current_round += 1
 
 
@@ -183,17 +183,17 @@ class FedLMT(ServerBase):
 
         clients_params = [
             [copy.deepcopy(self.global_model.common.state_dict()), self.clients_personalized_params[user_idx[i]]]
-            for i in range(len(user_idx))]
-        param_ids = [ray.put(client_param) for client_param in clients_params]
-        ray.get([
+            for i in range(len(user_idx))] # 拷贝公共参数层和个性化参数层
+        param_ids = [ray.put(client_param) for client_param in clients_params] # 为每个选中客户端打包参数
+        ray.get([                                                                                   #这个get函数用来阻塞，等待下面几个子进程客户端执行完毕再继续
             self.clients_obj[m].update_config.remote(user_idx[m], self.ratio_LR, current_round, {
                 'lr': lr,
                 'model_rate': self.model_rate[user_idx[m]],
                 'ratio_LR': self.ratio_LR[user_idx[m]],
                 'client_params': param_ids[m],
                 # 'label_type': self.label_split[user_idx[m]],
-            })
-            for m in range(len(user_idx))
+            }) # 将全局参数广播到选中的本地，并加载到客户端上
+            for m in range(len(user_idx)) # 这里的user_idx已经截断过，不会越界
         ])
 
     def aggregation(self, clients_weights, local_parameters, user_idx):
@@ -206,7 +206,7 @@ class FedLMT(ServerBase):
 
         new_common = self.global_model.common.cpu().state_dict()
         for k, v in new_common.items():
-            new_common[k] = torch.zeros(v.shape)
+            new_common[k] = torch.zeros(v.shape) # 全局参数清零
         for weight, client_model in zip(clients_weights, local_parameters):
             for k, v in client_model['common'].items():
                 new_common[k] += weight * v
